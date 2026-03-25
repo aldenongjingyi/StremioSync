@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StremioSync</title>
+<script src="https://cdn.ably.com/lib/ably.min-2.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Bebas+Neue&family=DM+Sans:wght@300;400;500&display=swap');
+
+:root {
+  --bg:      #07080a;
+  --s1:      #0d0f12;
+  --s2:      #13151a;
+  --bdr:     #1c1f26;
+  --bdr2:    #262b35;
+  --acc:     #e8ff3c;
+  --teal:    #2fffa8;
+  --red:     #ff4d3d;
+  --amber:   #ffb23d;
+  --txt:     #d8dce8;
+  --dim:     #52586a;
+  --mono:    'IBM Plex Mono', monospace;
+  --display: 'Bebas Neue', sans-serif;
+  --body:    'DM Sans', sans-serif;
+}
+
+*, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--txt);
+  font-family: var(--body);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 28px 16px 52px;
+  position: relative;
+  overflow-x: hidden;
+}
+
+/* CRT scanlines */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background: repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(0,0,0,0.07) 3px, rgba(0,0,0,0.07) 4px);
+  pointer-events: none; z-index: 9999;
+}
+
+/* subtle dot grid */
+body::after {
+  content: '';
+  position: fixed; inset: 0;
+  background-image: radial-gradient(circle, #1c1f26 1px, transparent 1px);
+  background-size: 28px 28px;
+  pointer-events: none; z-index: 0; opacity: 0.7;
+}
+
+.wrap { width: 100%; max-width: 520px; position: relative; z-index: 1; }
+
+/* ── HEADER ── */
+.hdr {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  margin-bottom: 28px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--bdr2);
+}
+
+.logo-mark {
+  font-family: var(--display);
+  font-size: 48px;
+  letter-spacing: 0.02em;
+  line-height: 0.9;
+  color: var(--txt);
+}
+.logo-mark em { color: var(--acc); font-style: normal; }
+
+.logo-sub {
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-top: 6px;
+}
+
+.hdr-right {
+  text-align: right;
+}
+
+.ably-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-family: var(--mono);
+  font-size: 8px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--dim);
+  border: 1px solid var(--bdr2);
+  padding: 3px 8px;
+  margin-bottom: 6px;
+}
+.ably-badge .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--dim); transition: background 0.3s; }
+.ably-badge.ok .dot { background: var(--teal); animation: pulse-dot 2s infinite; }
+.ably-badge.err .dot { background: var(--red); }
+
+@keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+/* ── STATUS STRIP ── */
+.strip {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 14px;
+  background: var(--s1);
+  border: 1px solid var(--bdr);
+  border-left: 2px solid var(--dim);
+  margin-bottom: 10px;
+  transition: border-left-color 0.4s;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.strip.ok  { border-left-color: var(--teal); }
+.strip.err { border-left-color: var(--red); }
+.strip.wait{ border-left-color: var(--amber); }
+
+.strip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex-shrink: 0; transition: background 0.3s; }
+.strip.ok   .strip-dot { background: var(--teal); }
+.strip.err  .strip-dot { background: var(--red); }
+.strip.wait .strip-dot { background: var(--amber); animation: pulse-dot 0.9s infinite; }
+.strip-msg { flex: 1; color: var(--dim); }
+.strip.ok .strip-msg { color: var(--txt); }
+
+/* ── CARD ── */
+.card {
+  background: var(--s1);
+  border: 1px solid var(--bdr);
+  margin-bottom: 8px;
+  position: relative;
+  overflow: hidden;
+}
+.card::before {
+  content: ''; position: absolute;
+  top: 0; left: 0; right: 0; height: 1px;
+  background: linear-gradient(90deg, var(--acc) 0%, transparent 60%);
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.card.active-card::before { opacity: 0.7; }
+
+.card-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--bdr);
+  background: var(--s2);
+}
+.card-title {
+  font-family: var(--mono);
+  font-size: 8px; font-weight: 600;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--dim);
+}
+.card-badge {
+  font-family: var(--mono);
+  font-size: 8px; letter-spacing: 0.15em; text-transform: uppercase;
+}
+
+.card-body { padding: 16px; }
+
+/* ── ROOM CODE ── */
+.room-code {
+  font-family: var(--display);
+  font-size: 56px;
+  letter-spacing: 0.04em;
+  color: var(--acc);
+  line-height: 1;
+  margin-bottom: 2px;
+}
+.room-code.empty { color: var(--bdr2); font-size: 32px; letter-spacing: 0.1em; }
+
+.room-hint {
+  font-family: var(--mono);
+  font-size: 9px; color: var(--dim);
+  margin-bottom: 16px;
+}
+
+/* ── PEERS ── */
+.peers {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: stretch;
+  gap: 0;
+  margin-bottom: 14px;
+}
+
+.peer-slot {
+  padding: 11px 12px;
+  border: 1px solid var(--bdr);
+  background: var(--bg);
+  display: flex; align-items: center; gap: 9px;
+  transition: border-color 0.3s, background 0.3s;
+}
+.peer-slot.live { border-color: var(--teal); background: rgba(47,255,168,0.04); }
+
+.peer-avatar {
+  width: 30px; height: 30px; flex-shrink: 0;
+  background: var(--s2);
+  clip-path: polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 11px; font-weight: 600;
+  color: var(--dim);
+  transition: background 0.3s, color 0.3s;
+}
+.peer-slot.live .peer-avatar { background: var(--teal); color: var(--bg); }
+
+.peer-name { font-family: var(--mono); font-size: 10px; font-weight: 600; color: var(--txt); }
+.peer-status { font-family: var(--body); font-size: 10px; color: var(--dim); margin-top: 1px; }
+.peer-slot.live .peer-status { color: var(--teal); }
+
+.vs-sep {
+  display: flex; align-items: center; justify-content: center;
+  width: 32px;
+  font-family: var(--display);
+  font-size: 14px; color: var(--bdr2); letter-spacing: 0.05em;
+}
+
+/* ── SHARE ── */
+.share-bar {
+  display: flex; gap: 6px;
+  margin-bottom: 12px;
+}
+.share-url {
+  flex: 1;
+  font-family: var(--mono); font-size: 9px; color: var(--dim);
+  background: var(--bg); border: 1px solid var(--bdr);
+  padding: 9px 10px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* ── BUTTONS ── */
+.btn {
+  font-family: var(--mono);
+  font-size: 9px; font-weight: 600;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 9px 16px;
+  border: 1px solid; background: transparent;
+  cursor: pointer; transition: all 0.12s;
+  display: inline-flex; align-items: center; gap: 6px;
+  white-space: nowrap;
+}
+.btn:disabled { opacity: 0.3; pointer-events: none; }
+.btn-y    { border-color: var(--acc);  color: var(--acc); }
+.btn-y:hover { background: var(--acc); color: var(--bg); }
+.btn-g    { border-color: var(--bdr2); color: var(--dim); }
+.btn-g:hover { border-color: var(--txt); color: var(--txt); }
+.btn-t    { border-color: var(--teal); color: var(--teal); }
+.btn-t:hover { background: var(--teal); color: var(--bg); }
+.btn-r    { border-color: var(--red); color: var(--red); }
+.btn-r:hover { background: var(--red); color: #fff; }
+
+.btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ── DIVIDER ── */
+.div { height: 1px; background: var(--bdr); margin: 14px 0; }
+
+/* ── INPUT ── */
+.inp {
+  flex: 1;
+  background: var(--bg); border: 1px solid var(--bdr);
+  padding: 10px 12px;
+  font-family: var(--mono); font-size: 11px; color: var(--txt);
+  outline: none; transition: border-color 0.15s; width: 100%;
+}
+.inp:focus { border-color: var(--acc); }
+.inp::placeholder { color: var(--dim); }
+.inp-row { display: flex; gap: 6px; margin-bottom: 7px; }
+
+.field-label {
+  font-family: var(--mono); font-size: 8px;
+  letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--dim); margin-bottom: 5px;
+}
+
+/* ── TIMELINE ── */
+.tl { margin-bottom: 14px; }
+
+.tl-top {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  margin-bottom: 6px;
+}
+.tl-time {
+  font-family: var(--display);
+  font-size: 44px; letter-spacing: 0.03em;
+  color: var(--acc); line-height: 1;
+}
+.tl-dur {
+  font-family: var(--mono); font-size: 10px; color: var(--dim); padding-bottom: 4px;
+}
+
+.tl-title {
+  font-family: var(--mono); font-size: 9px; color: var(--txt);
+  margin-bottom: 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.track-row { margin-bottom: 8px; }
+.track-lbl {
+  display: flex; justify-content: space-between; align-items: center;
+  font-family: var(--mono); font-size: 8px; letter-spacing: 0.15em; text-transform: uppercase;
+  color: var(--dim); margin-bottom: 4px;
+}
+
+.track {
+  height: 3px; background: var(--bdr2);
+  position: relative; cursor: pointer;
+  transition: height 0.15s;
+}
+.track:hover { height: 5px; }
+.track-fill {
+  height: 100%; transition: width 0.45s linear; position: relative;
+}
+.track-fill::after {
+  content: ''; position: absolute; right: -5px; top: 50%;
+  transform: translateY(-50%);
+  width: 9px; height: 9px; border-radius: 50%;
+  background: inherit;
+  box-shadow: 0 0 10px currentColor;
+}
+.track.mine .track-fill { background: var(--acc); }
+.track.peer-t .track-fill { background: var(--teal); }
+
+.drift-bar {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 12px;
+  font-family: var(--mono); font-size: 9px; color: var(--dim);
+}
+.drift-val { font-size: 14px; font-weight: 600; }
+.drift-val.ok   { color: var(--teal); }
+.drift-val.warn { color: var(--amber); }
+.drift-val.bad  { color: var(--red); }
+
+/* ── CTRL GRID ── */
+.ctrl-grid {
+  display: grid; grid-template-columns: repeat(4,1fr);
+  gap: 5px; margin-bottom: 14px;
+}
+.ctrl {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 5px; padding: 13px 4px;
+  border: 1px solid var(--bdr); background: var(--bg);
+  cursor: pointer; transition: all 0.12s;
+  font-family: var(--mono); font-size: 7px;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim);
+}
+.ctrl svg { fill: currentColor; }
+.ctrl:hover { border-color: var(--acc); color: var(--acc); }
+.ctrl.play:hover { background: var(--acc); color: var(--bg); border-color: var(--acc); }
+.ctrl.play:hover svg { fill: var(--bg); }
+
+/* ── DEEP LINK ── */
+.deeplink {
+  background: var(--bg); border: 1px solid var(--bdr);
+  padding: 8px 10px; margin-bottom: 8px;
+  font-family: var(--mono); font-size: 9px; color: var(--dim);
+  word-break: break-all; line-height: 1.7; min-height: 32px;
+}
+.deeplink .hl { color: var(--teal); }
+
+/* ── LOG ── */
+.log {
+  background: var(--bg); border-top: 1px solid var(--bdr);
+  padding: 10px 14px;
+  font-family: var(--mono); font-size: 9px;
+  max-height: 108px; overflow-y: auto;
+}
+.log::-webkit-scrollbar { width: 2px; }
+.log::-webkit-scrollbar-thumb { background: var(--bdr2); }
+.ll { display: flex; gap: 8px; margin-bottom: 3px; line-height: 1.6; }
+.lt { color: var(--dim); flex-shrink: 0; }
+.lm { flex: 1; }
+.ll.info .lm  { color: var(--txt); }
+.ll.sync .lm  { color: var(--teal); }
+.ll.event .lm { color: var(--acc); }
+.ll.warn .lm  { color: var(--amber); }
+.ll.err .lm   { color: var(--red); }
+
+/* ── TOAST ── */
+.toast {
+  position: fixed; bottom: 24px; left: 50%;
+  transform: translateX(-50%) translateY(64px);
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  padding: 9px 20px;
+  transition: transform 0.28s cubic-bezier(.34,1.56,.64,1);
+  z-index: 10000; pointer-events: none;
+  background: var(--acc); color: var(--bg);
+}
+.toast.show { transform: translateX(-50%) translateY(0); }
+.toast.teal { background: var(--teal); }
+
+.footer {
+  margin-top: 20px; z-index: 1; position: relative;
+  font-family: var(--mono); font-size: 8px;
+  color: var(--dim); letter-spacing: 0.14em;
+  text-align: center; line-height: 1.9;
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Header -->
+  <div class="hdr">
+    <div>
+      <div class="logo-mark">Stremio<em>Sync</em></div>
+      <div class="logo-sub">Watch party · cross-network</div>
+    </div>
+    <div class="hdr-right">
+      <div class="ably-badge" id="ablyBadge"><span class="dot"></span>Ably</div>
+      <div style="font-family:var(--mono);font-size:8px;color:var(--dim);letter-spacing:0.1em;">WebSocket relay</div>
+    </div>
+  </div>
+
+  <!-- Status strip -->
+  <div class="strip wait" id="strip">
+    <div class="strip-dot"></div>
+    <div class="strip-msg" id="stripMsg">Connecting to Ably…</div>
+  </div>
+
+  <!-- Room card -->
+  <div class="card active-card" id="roomCard">
+    <div class="card-hdr">
+      <div class="card-title">Watch Room</div>
+      <div class="card-badge" id="roomBadge" style="color:var(--dim)">NO ROOM</div>
+    </div>
+    <div class="card-body">
+
+      <div class="room-code empty" id="roomDisp">· · · · ·</div>
+      <div class="room-hint" id="roomHint">Create a room or join with a code below</div>
+
+      <div class="peers">
+        <div class="peer-slot live" id="youSlot">
+          <div class="peer-avatar" id="youAv">Y</div>
+          <div>
+            <div class="peer-name" id="youName">You</div>
+            <div class="peer-status">● Ready</div>
+          </div>
+        </div>
+        <div class="vs-sep">VS</div>
+        <div class="peer-slot" id="peerSlot">
+          <div class="peer-avatar" id="peerAv">?</div>
+          <div>
+            <div class="peer-name" id="peerName">Waiting…</div>
+            <div class="peer-status" id="peerStatus">Not connected</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="share-bar" id="shareBar" style="display:none">
+        <div class="share-url" id="shareUrl">—</div>
+        <button class="btn btn-g" onclick="copyLink()">Copy</button>
+      </div>
+
+      <div class="btn-row" id="mainBtns">
+        <button class="btn btn-y" onclick="createRoom()">+ Create Room</button>
+      </div>
+
+      <div class="div"></div>
+
+      <div class="field-label">Join existing room</div>
+      <div class="inp-row">
+        <input class="inp" id="joinIn" placeholder="Room code (e.g. SOLAR-482)" maxlength="14" style="text-transform:uppercase" />
+        <button class="btn btn-g" onclick="joinRoom()">Join →</button>
+      </div>
+
+    </div>
+    <div class="log" id="log">
+      <div class="ll info"><span class="lt">--:--:--</span><span class="lm">StremioSync ready. Connecting via Ably…</span></div>
+    </div>
+  </div>
+
+  <!-- Playback card -->
+  <div class="card">
+    <div class="card-hdr">
+      <div class="card-title">Playback Sync</div>
+      <div class="card-badge" id="playBadge" style="color:var(--dim)">STOPPED</div>
+    </div>
+    <div class="card-body">
+
+      <div class="tl">
+        <div class="tl-top">
+          <div class="tl-time" id="myTime">0:00:00</div>
+          <div class="tl-dur" id="durDisp">/ —</div>
+        </div>
+        <div class="tl-title" id="contentTitle">No content selected</div>
+
+        <div class="track-row">
+          <div class="track-lbl"><span>YOU</span><span id="myPct">0%</span></div>
+          <div class="track mine" id="myTrack" onclick="scrub(event)">
+            <div class="track-fill" id="myFill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="track-row">
+          <div class="track-lbl" style="color:var(--teal)"><span>PEER</span><span id="peerPct">—</span></div>
+          <div class="track peer-t">
+            <div class="track-fill" id="peerFill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div class="drift-bar">
+          <span>Drift</span>
+          <span class="drift-val ok" id="driftVal">0.0s</span>
+          <span id="driftNote">in sync</span>
+          <button id="resyncBtn" onclick="doResync()"
+            style="display:none;margin-left:auto;font-family:var(--mono);font-size:8px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;padding:4px 9px;border:1px solid var(--red);color:var(--red);background:transparent;cursor:pointer;">
+            ⟳ Resync
+          </button>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="ctrl-grid">
+        <button class="ctrl play" onclick="sendPlay()">
+          <svg width="18" height="18" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          Play All
+        </button>
+        <button class="ctrl" onclick="sendPause()">
+          <svg width="18" height="18" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+          Pause All
+        </button>
+        <button class="ctrl" onclick="seekRel(-10)">
+          <svg width="18" height="18" viewBox="0 0 24 24"><path d="M11 18V6l-8.5 6 8.5 6zm.5-6l8.5 6V6l-8.5 6z"/></svg>
+          −10s
+        </button>
+        <button class="ctrl" onclick="seekRel(10)">
+          <svg width="18" height="18" viewBox="0 0 24 24"><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>
+          +10s
+        </button>
+      </div>
+
+      <div class="div" style="margin-top:0"></div>
+      <div class="field-label">Sync Content</div>
+
+      <div class="inp-row">
+        <input class="inp" id="titleIn" placeholder="Title (e.g. Breaking Bad)" />
+      </div>
+      <div class="inp-row">
+        <input class="inp" id="imdbIn" placeholder="IMDB ID  tt0903747" style="flex:1.5" oninput="previewLink()" />
+        <input class="inp" id="epIn"   placeholder="S01E01"               style="flex:1"   oninput="previewLink()" />
+      </div>
+
+      <div class="deeplink" id="linkPreview">stremio:// deep link will appear here</div>
+
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-t" onclick="broadcastContent()" style="flex:1;justify-content:center;">Sync to Both Stremios →</button>
+        <button class="btn btn-g" onclick="openMine()">Open Mine</button>
+      </div>
+
+    </div>
+  </div>
+
+</div><!-- /wrap -->
+
+<div class="toast" id="toast"></div>
+<div class="footer">
+  powered by ably.com · websocket relay · works across any network<br>
+  no server needed · ephemeral rooms · stremio deep-link sync
+</div>
+
+<script>
+// ══════════════════════════════════════════════════════════
+//  CONFIG
+// ══════════════════════════════════════════════════════════
+const ABLY_KEY = 'ILDJgA.uJ5KOg:bo9OvRXkospwk3FpxLQCIEaFACroiyH0ll87w1xmocA';
+const ME       = 'u-' + Math.random().toString(36).substr(2, 8);
+
+let ably      = null;
+let ch        = null;   // Ably channel for current room
+let roomCode  = null;
+let isHost    = false;
+let peerUp    = false;
+let myName    = 'You';
+
+let myPos  = 0, peerPos = 0;
+let playing = false;
+let dur     = 7200;
+let ticker  = null, posTick = 0;
+
+const WORDS = ['SOLAR','AMBER','GHOST','DELTA','NOVA','RELAY','ORBIT','PIXEL','HELIX','QUARTZ','LUNAR','ECHO','KILO','JADE','BLAZE'];
+
+// ══════════════════════════════════════════════════════════
+//  HELPERS
+// ══════════════════════════════════════════════════════════
+const $   = id => document.getElementById(id);
+const fmt = s => { s=Math.max(0,Math.floor(s)); return `${Math.floor(s/3600)}:${String(Math.floor((s%3600)/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`; };
+const rnd = () => WORDS[Math.floor(Math.random()*WORDS.length)] + '-' + Math.floor(Math.random()*900+100);
+const now = () => { const d=new Date(); return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}`; };
+
+function log(msg, type='info') {
+  const el=$('log'), d=document.createElement('div');
+  d.className='ll '+type;
+  d.innerHTML=`<span class="lt">${now()}</span><span class="lm">${msg}</span>`;
+  el.appendChild(d);
+  while(el.children.length>80) el.removeChild(el.children[0]);
+  el.scrollTop=el.scrollHeight;
+}
+
+function toast(msg, teal=false) {
+  const t=$('toast'); t.textContent=msg;
+  t.className='toast show'+(teal?' teal':'');
+  clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'),2600);
+}
+
+function setStrip(state, msg) {
+  $('strip').className='strip '+state;
+  $('stripMsg').textContent=msg;
+}
+
+function setAblyBadge(state) {
+  $('ablyBadge').className='ably-badge '+(state==='ok'?'ok':state==='err'?'err':'');
+}
+
+// ══════════════════════════════════════════════════════════
+//  ABLY CONNECT
+// ══════════════════════════════════════════════════════════
+function initAbly() {
+  setStrip('wait','Connecting to Ably…');
+  ably = new Ably.Realtime({ key: ABLY_KEY, clientId: ME });
+
+  ably.connection.on('connected', () => {
+    setStrip('ok','Ably connected — create or join a room');
+    setAblyBadge('ok');
+    log('Connected to Ably ✓', 'sync');
+    if (roomCode) subscribeChannel();
+  });
+
+  ably.connection.on('disconnected', () => {
+    setStrip('err','Ably disconnected — reconnecting…');
+    setAblyBadge('err');
+    log('Ably disconnected', 'warn');
+  });
+
+  ably.connection.on('failed', () => {
+    setStrip('err','Ably connection failed');
+    setAblyBadge('err');
+    log('Ably connection failed', 'err');
+  });
+}
+
+// ══════════════════════════════════════════════════════════
+//  CHANNEL
+// ══════════════════════════════════════════════════════════
+function subscribeChannel() {
+  ch = ably.channels.get('stremiosync:' + roomCode);
+
+  ch.subscribe(msg => {
+    if (msg.clientId === ME) return; // echo suppress
+    handle(msg.name, msg.data);
+  });
+
+  ch.presence.enter({ name: myName });
+
+  ch.presence.subscribe(member => {
+    if (member.clientId === ME) return;
+    if (member.action === 'enter' || member.action === 'present') {
+      peerUp = true;
+      setPeer(member.data.name || 'Peer', true);
+      log((member.data.name||'Peer') + ' joined the room', 'event');
+      toast((member.data.name||'Peer') + ' connected!', true);
+    } else if (member.action === 'leave') {
+      peerUp = false;
+      setPeer('Disconnected', false);
+      log('Peer left the room', 'warn');
+    }
+  });
+
+  // Check for existing members
+  ch.presence.get((err, members) => {
+    if (err || !members) return;
+    const others = members.filter(m => m.clientId !== ME);
+    if (others.length > 0) {
+      peerUp = true;
+      setPeer(others[0].data.name || 'Peer', true);
+      log((others[0].data.name||'Peer') + ' already in room', 'sync');
+    }
+  });
+
+  log('Subscribed to room channel: ' + roomCode, 'sync');
+}
+
+function pub(event, data) {
+  if (!ch) return;
+  ch.publish(event, data);
+}
+
+// ══════════════════════════════════════════════════════════
+//  INCOMING MESSAGES
+// ══════════════════════════════════════════════════════════
+function handle(event, data) {
+  switch (event) {
+    case 'play':
+      playing=true; $('playBadge').textContent='PLAYING'; $('playBadge').style.color='var(--teal)';
+      log('← Peer: PLAY', 'event'); break;
+    case 'pause':
+      playing=false; $('playBadge').textContent='PAUSED'; $('playBadge').style.color='var(--amber)';
+      log('← Peer: PAUSE', 'event'); break;
+    case 'seek':
+      peerPos=data.pos; log('← Peer: SEEK '+fmt(data.pos),'event'); renderUI(); break;
+    case 'pos':
+      peerPos=data.pos; updateDrift(); break;
+    case 'content':
+      $('titleIn').value=data.title||'';
+      $('imdbIn').value=data.imdb||'';
+      $('epIn').value=data.ep||'';
+      $('contentTitle').textContent=data.title||data.imdb||'Synced content';
+      previewLink();
+      log('← Content synced: '+(data.title||data.imdb),'sync');
+      toast('Content synced!',true); break;
+    case 'resync':
+      myPos=data.pos; renderUI();
+      log('← RESYNC to '+fmt(data.pos),'warn'); break;
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+//  ROOM MANAGEMENT
+// ══════════════════════════════════════════════════════════
+function createRoom() {
+  if (ably.connection.state !== 'connected') return toast('Ably not connected yet');
+  roomCode=rnd(); isHost=true; myName='Host';
+  $('youName').textContent='You (Host)';
+  openRoom();
+}
+
+function joinRoom() {
+  if (ably.connection.state !== 'connected') return toast('Ably not connected yet');
+  const v=$('joinIn').value.trim().toUpperCase();
+  if(!v) return toast('Enter a room code');
+  roomCode=v; isHost=false; myName='Guest';
+  $('youName').textContent='You (Guest)';
+  openRoom();
+}
+
+function openRoom() {
+  subscribeChannel();
+  startTicker();
+  renderRoomUI();
+  log('Room '+(isHost?'created':'joined')+': '+roomCode,'event');
+  const u=new URL(location.href);
+  u.searchParams.set('room',roomCode);
+  history.replaceState({},'',u);
+}
+
+function leaveRoom() {
+  if(ch){ ch.presence.leave(); ch.unsubscribe(); ch.detach(); ch=null; }
+  if(ticker){ clearInterval(ticker); ticker=null; }
+  roomCode=null; peerUp=false; playing=false; myPos=0; peerPos=0;
+  history.replaceState({},'',location.pathname);
+  renderRoomUI(); renderUI();
+  log('Left room','warn');
+}
+
+function renderRoomUI() {
+  const disp=$('roomDisp');
+  if (roomCode) {
+    disp.textContent=roomCode; disp.className='room-code';
+    $('roomHint').textContent = isHost ? 'Share this code with your friend' : 'Connected as guest';
+    $('roomBadge').textContent= peerUp ? 'LIVE ●' : 'WAITING';
+    $('roomBadge').style.color= peerUp ? 'var(--teal)' : 'var(--amber)';
+    $('shareBar').style.display='flex';
+    $('shareUrl').textContent=location.origin+location.pathname+'?room='+roomCode;
+    $('mainBtns').innerHTML=`<button class="btn btn-r" onclick="leaveRoom()">✕ Leave Room</button>`;
+    setStrip('ok', peerUp ? 'Synced with peer · room '+roomCode : 'Waiting for peer · room '+roomCode);
+  } else {
+    disp.textContent='· · · · ·'; disp.className='room-code empty';
+    $('roomHint').textContent='Create a room or join with a code below';
+    $('roomBadge').textContent='NO ROOM'; $('roomBadge').style.color='var(--dim)';
+    $('shareBar').style.display='none';
+    $('mainBtns').innerHTML=`<button class="btn btn-y" onclick="createRoom()">+ Create Room</button>`;
+    setStrip('ok','Ably connected — create or join a room');
+    setPeer('Waiting…',false);
+  }
+}
+
+function setPeer(name, active) {
+  $('peerAv').textContent=name[0].toUpperCase();
+  $('peerName').textContent=name;
+  $('peerStatus').textContent=active?'● Online':'Not connected';
+  active ? $('peerSlot').classList.add('live') : $('peerSlot').classList.remove('live');
+  if(active && roomCode){
+    $('roomBadge').textContent='LIVE ●'; $('roomBadge').style.color='var(--teal)';
+    setStrip('ok','In sync with '+name+' · room '+roomCode);
+  }
+}
+
+function copyLink() {
+  navigator.clipboard.writeText($('shareUrl').textContent).then(()=>toast('Link copied!'));
+}
+
+// ══════════════════════════════════════════════════════════
+//  PLAYBACK
+// ══════════════════════════════════════════════════════════
+function sendPlay()  { playing=true; $('playBadge').textContent='PLAYING'; $('playBadge').style.color='var(--teal)'; pub('play',{from:ME}); log('→ PLAY broadcast','sync'); }
+function sendPause() { playing=false;$('playBadge').textContent='PAUSED';  $('playBadge').style.color='var(--amber)';pub('pause',{from:ME}); log('→ PAUSE broadcast','sync'); }
+function seekRel(d)  { myPos=Math.max(0,Math.min(dur,myPos+d)); pub('seek',{pos:myPos}); log('→ SEEK '+(d>0?'+':'')+d+'s → '+fmt(myPos),'sync'); renderUI(); }
+function scrub(e)    { myPos=(e.offsetX/$('myTrack').offsetWidth)*dur; pub('seek',{pos:myPos}); renderUI(); log('→ Scrub '+fmt(myPos),'event'); }
+function doResync()  { myPos=peerPos; pub('resync',{pos:myPos}); renderUI(); toast('Resynced!'); log('→ RESYNC to '+fmt(myPos),'warn'); }
+
+// ══════════════════════════════════════════════════════════
+//  CONTENT
+// ══════════════════════════════════════════════════════════
+function buildLink() {
+  const i=$('imdbIn').value.trim(), e=$('epIn').value.trim();
+  return i ? (e ? `stremio:///series/${i}/1/${e}` : `stremio:///movie/${i}/`) : null;
+}
+
+function previewLink() {
+  const l=buildLink(), el=$('linkPreview');
+  el.innerHTML = l ? `<span class="hl">${l}</span>` : 'stremio:// deep link will appear here';
+}
+
+function broadcastContent() {
+  const title=$('titleIn').value.trim(), imdb=$('imdbIn').value.trim(), ep=$('epIn').value.trim();
+  if(!title&&!imdb) return toast('Enter a title or IMDB ID');
+  if(!roomCode) return toast('Join a room first');
+  $('contentTitle').textContent=title||imdb;
+  pub('content',{title,imdb,ep});
+  previewLink();
+  log('→ Content sync: '+(title||imdb)+' '+ep,'sync');
+  toast('Synced to peer!',true);
+}
+
+function openMine() {
+  const l=buildLink();
+  if(l) window.location.href=l;
+  else toast('Enter an IMDB ID first');
+}
+
+// ══════════════════════════════════════════════════════════
+//  TICKER + UI
+// ══════════════════════════════════════════════════════════
+function startTicker() {
+  if(ticker) clearInterval(ticker);
+  ticker=setInterval(()=>{
+    if(playing) myPos=Math.min(dur,myPos+0.5);
+    renderUI();
+    posTick++;
+    if(posTick%6===0) pub('pos',{pos:myPos});
+  },500);
+}
+
+function renderUI() {
+  $('myTime').textContent=fmt(myPos);
+  $('durDisp').textContent='/ '+fmt(dur);
+  const mp=(myPos/dur*100), pp=(peerPos/dur*100);
+  $('myFill').style.width=mp.toFixed(3)+'%';
+  $('peerFill').style.width=pp.toFixed(3)+'%';
+  $('myPct').textContent=mp.toFixed(1)+'%';
+  $('peerPct').textContent=peerUp ? pp.toFixed(1)+'%' : '—';
+  updateDrift();
+}
+
+function updateDrift() {
+  if(!peerUp) return;
+  const d=Math.abs(myPos-peerPos), el=$('driftVal'), note=$('driftNote'), btn=$('resyncBtn');
+  el.textContent=d.toFixed(1)+'s';
+  if(d<2)     { el.className='drift-val ok';   note.textContent='in sync';     btn.style.display='none'; }
+  else if(d<8){ el.className='drift-val warn'; note.textContent='slight drift';btn.style.display='none'; }
+  else        { el.className='drift-val bad';  note.textContent='out of sync'; btn.style.display='inline-flex'; }
+}
+
+// ══════════════════════════════════════════════════════════
+//  INIT
+// ══════════════════════════════════════════════════════════
+window.addEventListener('load', () => {
+  initAbly();
+  const p=new URLSearchParams(location.search).get('room');
+  if(p){ $('joinIn').value=p; log('Invite link detected: '+p+' — click Join','event'); toast('Room pre-filled — click Join!'); }
+});
+
+window.addEventListener('beforeunload', () => { if(ch) ch.presence.leave(); });
+</script>
+</body>
+</html>
